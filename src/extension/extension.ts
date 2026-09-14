@@ -42,6 +42,10 @@ import { affectsSetting, getBinaryDiscoveryConfig, getLogLevel, onConfigChange }
 import { createFileSearchService, FileSearchService } from './fileSearchService';
 import { JsonRpcClient } from './jsonRpcClient';
 import { createLogger, Logger } from './logger';
+import {
+  createPermissionRequestController,
+  PermissionRequestController,
+} from './permissionRequestController';
 import { createSessionManager, SessionManager } from './sessionManager';
 import { createSessionStorage, SessionStorage } from './sessionStorage';
 import { createSubprocessManager, SubprocessManager } from './subprocessManager';
@@ -54,7 +58,15 @@ let webviewProvider: WebviewProvider | null = null;
 let sessionStorage: SessionStorage | null = null;
 let sessionManager: SessionManager | null = null;
 let fileSearchService: FileSearchService | null = null;
+let permissionRequestController: PermissionRequestController | null = null;
 let bootstrapInFlight: Promise<void> | null = null;
+
+function getPermissionRequestController(): PermissionRequestController {
+  if (!permissionRequestController) {
+    throw new Error('Permission request controller is not initialized');
+  }
+  return permissionRequestController;
+}
 
 // Mock streaming state
 let mockStreamingTimer: ReturnType<typeof setTimeout> | null = null;
@@ -159,6 +171,21 @@ interface AcpSessionUpdateParams {
 
 interface AcpPromptResponse {
   readonly stopReason: 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
+}
+
+interface AcpRequestPermissionParams {
+  readonly sessionId?: string;
+  readonly toolCall?: {
+    readonly toolCallId?: string;
+    readonly kind?: string;
+    readonly title?: string;
+    readonly rawInput?: unknown;
+  };
+  readonly options?: readonly {
+    readonly optionId?: string;
+    readonly name?: string;
+    readonly kind?: string;
+  }[];
 }
 
 interface AcpInitializeResponse {
@@ -274,13 +301,51 @@ async function buildPromptBlocks(
   return blocks;
 }
 
+function summarizeRawInput(rawInput: unknown): string | undefined {
+  if (rawInput === undefined || rawInput === null) return undefined;
+
+  try {
+    const summary = typeof rawInput === 'string' ? rawInput : JSON.stringify(rawInput);
+    if (typeof summary !== 'string') return undefined;
+    return summary.length > 1_000 ? `${summary.slice(0, 997)}...` : summary;
+  } catch {
+    return '[Unable to summarize tool input]';
+  }
+}
+
 async function initializeAcpSession(
   client: JsonRpcClient,
   workingDirectory: string,
   manager: SessionManager,
-  log: Logger
+  log: Logger,
+  permissions: PermissionRequestController
 ): Promise<SessionEntry | null> {
   log.info('Initializing ACP connection...');
+
+  client.onRequest(async request => {
+    if (request.method !== 'session/request_permission') return undefined;
+
+    const params = request.params as AcpRequestPermissionParams | undefined;
+    const options = (params?.options ?? []).flatMap(option =>
+      typeof option.optionId === 'string' &&
+      typeof option.name === 'string' &&
+      typeof option.kind === 'string'
+        ? [{ optionId: option.optionId, name: option.name, kind: option.kind }]
+        : []
+    );
+    const rawInputSummary = summarizeRawInput(params?.toolCall?.rawInput);
+    log.info(
+      `Permission request received for tool call ${params?.toolCall?.toolCallId ?? 'unknown'}`
+    );
+    return permissions.requestPermission({
+      sessionId: params?.sessionId,
+      toolCallId: params?.toolCall?.toolCallId,
+      toolTitle: params?.toolCall?.title,
+      toolKind: params?.toolCall?.kind,
+      rawInputSummary,
+      options,
+    });
+  });
 
   // Call ACP initialize to get agent capabilities
   const initResult = await client.request<AcpInitializeResponse>('initialize', {
@@ -603,7 +668,13 @@ async function reinitializeAcpOnRestart(
   suppressHistoryReplay.current = true;
   let session: SessionEntry | null = null;
   try {
-    session = await initializeAcpSession(clientResult.right, workingDirectory, manager, log);
+    session = await initializeAcpSession(
+      clientResult.right,
+      workingDirectory,
+      manager,
+      log,
+      getPermissionRequestController()
+    );
   } finally {
     suppressHistoryReplay.current = false;
   }
@@ -742,6 +813,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     extensionUri: context.extensionUri,
     logger: logger.child('Webview'),
   });
+  permissionRequestController = createPermissionRequestController(
+    webviewProvider,
+    logger.child('Permissions')
+  );
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('goose.chatView', webviewProvider, {
@@ -896,6 +971,7 @@ async function runBootstrapSequence(): Promise<void> {
     // ERROR) are forwarded immediately so the webview can reflect them.
     if (status !== ProcessStatus.RUNNING) {
       provider.updateStatus(status);
+      permissionRequestController?.cancelPending();
     }
 
     // Note: we deliberately do NOT close out the streaming assistant bubble
@@ -986,7 +1062,13 @@ async function runBootstrapSequence(): Promise<void> {
         suppressHistoryReplay
       );
 
-      const session = await initializeAcpSession(client, getWorkspaceFolder(), manager, acpLogger);
+      const session = await initializeAcpSession(
+        client,
+        getWorkspaceFolder(),
+        manager,
+        acpLogger,
+        getPermissionRequestController()
+      );
 
       if (session) {
         setupAcpWebviewHandlers(provider, subprocess, manager, acpLogger, responseIdRef);
@@ -1041,6 +1123,11 @@ function registerConfigChangeHandler(context: vscode.ExtensionContext): void {
 
 export async function deactivate(): Promise<void> {
   logger?.info('Goose extension deactivating...');
+
+  if (permissionRequestController) {
+    permissionRequestController.dispose();
+    permissionRequestController = null;
+  }
 
   if (sessionManager) {
     sessionManager.dispose();
