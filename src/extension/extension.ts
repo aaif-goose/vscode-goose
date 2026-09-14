@@ -161,6 +161,12 @@ interface AcpPromptResponse {
   readonly stopReason: 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
 }
 
+interface AcpRequestPermissionParams {
+  readonly toolCall?: {
+    readonly toolCallId?: string;
+  };
+}
+
 interface AcpInitializeResponse {
   readonly protocolVersion: number;
   readonly agentCapabilities?: {
@@ -281,6 +287,16 @@ async function initializeAcpSession(
   log: Logger
 ): Promise<SessionEntry | null> {
   log.info('Initializing ACP connection...');
+
+  client.onRequest(request => {
+    if (request.method !== 'session/request_permission') return undefined;
+
+    const params = request.params as AcpRequestPermissionParams | undefined;
+    log.warn(
+      `Permission request received for tool call ${params?.toolCall?.toolCallId ?? 'unknown'}; declining it because permission UI is not implemented`
+    );
+    return { outcome: { outcome: 'cancelled' } };
+  });
 
   // Call ACP initialize to get agent capabilities
   const initResult = await client.request<AcpInitializeResponse>('initialize', {
