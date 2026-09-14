@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import {
   formatError,
   formatErrorDetail,
+  GooseError,
   isBinaryNotFoundError,
   isSubprocessSpawnError,
   SubprocessSpawnError,
@@ -32,6 +33,9 @@ import {
   isOpenExternalLinkMessage,
   isSelectSessionMessage,
   isSendMessageMessage,
+  isSetSessionModelMessage,
+  isSetSessionModeMessage,
+  isSetSessionThinkingMessage,
   isStopGenerationMessage,
 } from '../shared/messages';
 import { DEFAULT_CAPABILITIES, SessionEntry } from '../shared/sessionTypes';
@@ -395,6 +399,13 @@ function registerHistoryForwarding(
   });
 }
 
+function registerSessionSettingsForwarding(
+  provider: WebviewProvider,
+  manager: SessionManager
+): void {
+  manager.onSettingsChange(settings => provider.updateSessionSettings(settings));
+}
+
 /**
  * Register the webview-side message handlers (send, cancel, session CRUD)
  * against the ACP subprocess. Runs AFTER `initializeAcpSession` succeeds;
@@ -408,6 +419,8 @@ function setupAcpWebviewHandlers(
   log: Logger,
   responseIdRef: { current: string | null }
 ): void {
+  let settingsMutationInFlight = false;
+
   const getActiveSessionId = (): string | null => {
     return manager.getActiveSessionId();
   };
@@ -424,6 +437,43 @@ function setupAcpWebviewHandlers(
   };
 
   provider.onMessage(message => {
+    const refreshSettings = (mutationComplete = false): void =>
+      provider.updateSessionSettings(manager.getSessionSettings(), mutationComplete);
+
+    const runSettingsMutation = (
+      operation: () => Promise<E.Either<GooseError, void>>,
+      description: string
+    ): void => {
+      if (responseIdRef.current) {
+        refreshSettings(true);
+        return;
+      }
+      if (settingsMutationInFlight) return;
+
+      settingsMutationInFlight = true;
+      void operation()
+        .then(result => {
+          if (E.isLeft(result)) log.warn(`Failed to update session ${description}:`, result.left);
+        })
+        .catch(error => log.error(`Session ${description} update threw:`, error))
+        .finally(() => {
+          settingsMutationInFlight = false;
+          refreshSettings(true);
+        });
+    };
+
+    if (isSetSessionModelMessage(message)) {
+      runSettingsMutation(() => manager.setModel(message.payload.modelId)(), 'model');
+    }
+
+    if (isSetSessionThinkingMessage(message)) {
+      runSettingsMutation(() => manager.setThinking(message.payload.value)(), 'thinking effort');
+    }
+
+    if (isSetSessionModeMessage(message)) {
+      runSettingsMutation(() => manager.setMode(message.payload.modeId)(), 'mode');
+    }
+
     if (isSendMessageMessage(message)) {
       const { content, responseId, contextChips } = message.payload;
       responseIdRef.current = responseId;
@@ -652,6 +702,7 @@ async function reinitializeAcpOnRestart(
 function subscribeSessionUpdates(
   provider: WebviewProvider,
   subprocess: SubprocessManager,
+  manager: SessionManager,
   responseIdRef: { current: string | null },
   log: Logger,
   lastSubscribedClient: { current: JsonRpcClient | null },
@@ -673,6 +724,7 @@ function subscribeSessionUpdates(
     const params = notification.params as AcpSessionUpdateParams | undefined;
 
     if (method === 'session/update' && params?.update) {
+      manager.updateSettingsFromSessionUpdate(notification);
       const { sessionUpdate, content } = params.update;
       const responseId = responseIdRef.current;
 
@@ -937,6 +989,7 @@ async function runBootstrapSequence(): Promise<void> {
       subscribeSessionUpdates(
         provider,
         subprocess,
+        manager,
         responseIdRef,
         acpLogger,
         lastSubscribedClient,
@@ -993,9 +1046,11 @@ async function runBootstrapSequence(): Promise<void> {
       // until AFTER the handshake succeeds so the mock fallback path below
       // doesn't run alongside a duplicate ACP send handler.
       registerHistoryForwarding(provider, manager, suppressHistoryReplay);
+      registerSessionSettingsForwarding(provider, manager);
       subscribeSessionUpdates(
         provider,
         subprocess,
+        manager,
         responseIdRef,
         acpLogger,
         lastSubscribedClient,

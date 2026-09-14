@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type * as vscode from 'vscode';
 import {
   AnyWebviewMessage,
+  createSessionSettingsMessage,
   createWebviewReadyMessage,
   WebviewMessageType,
 } from '../shared/messages';
@@ -160,5 +161,26 @@ describe('webviewProvider version status caching', () => {
     const versionMessages = messagesOfType(fake.posted, WebviewMessageType.VERSION_STATUS);
     expect(versionMessages).toHaveLength(2);
     expect((versionMessages[1].payload as { status: string }).status).toBe('compatible');
+  });
+
+  test('re-sends current session settings when the webview reconnects', () => {
+    const first = resolveView(provider);
+    first.signalReady();
+    provider.updateSessionSettings({
+      sessionId: 'session-1',
+      mode: { currentModeId: 'auto', availableModes: [{ id: 'auto', name: 'Auto' }] },
+    });
+
+    const second = resolveView(provider);
+    second.signalReady();
+
+    const settingsMessages = messagesOfType(second.posted, WebviewMessageType.SESSION_SETTINGS);
+    expect(settingsMessages).toHaveLength(1);
+    expect(settingsMessages[0]).toEqual(
+      createSessionSettingsMessage({
+        sessionId: 'session-1',
+        mode: { currentModeId: 'auto', availableModes: [{ id: 'auto', name: 'Auto' }] },
+      })
+    );
   });
 });

@@ -6,11 +6,13 @@
 import * as vscode from 'vscode';
 import {
   AnyWebviewMessage,
+  createSessionSettingsMessage,
   createStatusUpdateMessage,
   createVersionStatusMessage,
   isWebviewReadyMessage,
   VersionStatusPayload,
 } from '../shared/messages';
+import { SessionSettings } from '../shared/sessionSettings';
 import { ProcessStatus } from '../shared/types';
 import { Logger } from './logger';
 
@@ -29,6 +31,10 @@ export interface WebviewProvider extends vscode.WebviewViewProvider {
   readonly onMessage: (callback: MessageCallback) => vscode.Disposable;
   readonly updateStatus: (status: ProcessStatus) => void;
   readonly updateVersionStatus: (payload: VersionStatusPayload) => void;
+  readonly updateSessionSettings: (
+    settings: SessionSettings | null,
+    mutationComplete?: boolean
+  ) => void;
   readonly waitForReady: () => Promise<void>;
 }
 
@@ -45,6 +51,7 @@ export function createWebviewProvider(config: WebviewProviderConfig): WebviewPro
   // Track last known state to re-send on webview reconnect
   let lastStatus: ProcessStatus | null = null;
   let lastVersionStatus: VersionStatusPayload | null = null;
+  let lastSessionSettings: SessionSettings | null = null;
 
   const flushQueue = (): void => {
     if (!view || !isReady) return;
@@ -110,6 +117,14 @@ export function createWebviewProvider(config: WebviewProviderConfig): WebviewPro
     postVersionStatus(payload);
   };
 
+  const updateSessionSettings = (
+    settings: SessionSettings | null,
+    mutationComplete = false
+  ): void => {
+    lastSessionSettings = settings;
+    postMessage(createSessionSettingsMessage(settings, mutationComplete));
+  };
+
   const resendState = (): void => {
     // Re-send last known status when webview reconnects
     if (lastVersionStatus) {
@@ -118,6 +133,10 @@ export function createWebviewProvider(config: WebviewProviderConfig): WebviewPro
     } else if (lastStatus) {
       logger.debug('Re-sending process status to reconnected webview');
       postMessage(createStatusUpdateMessage(lastStatus));
+    }
+    if (lastSessionSettings) {
+      logger.debug('Re-sending session settings to reconnected webview');
+      postMessage(createSessionSettingsMessage(lastSessionSettings));
     }
   };
 
@@ -222,6 +241,7 @@ export function createWebviewProvider(config: WebviewProviderConfig): WebviewPro
     onMessage,
     updateStatus,
     updateVersionStatus,
+    updateSessionSettings,
     waitForReady,
   };
 }

@@ -3,6 +3,7 @@ import type { ContextChip, FileSearchResult } from '../../../shared/contextTypes
 import { UseChatReturn } from '../../hooks/useChat';
 import { UseContextChipsReturn } from '../../hooks/useContextChips';
 import { useKeyboardNav } from '../../hooks/useKeyboardNav';
+import { UseSessionSettingsReturn } from '../../hooks/useSessionSettings';
 import { InputArea } from './InputArea';
 import { MessageList, MessageListHandle } from './MessageList';
 
@@ -10,9 +11,10 @@ interface ChatViewProps {
   className?: string;
   chat: UseChatReturn;
   contextChips: UseContextChipsReturn;
+  sessionSettings: UseSessionSettingsReturn;
 }
 
-export function ChatView({ className = '', chat, contextChips }: ChatViewProps) {
+export function ChatView({ className = '', chat, contextChips, sessionSettings }: ChatViewProps) {
   const {
     messages,
     isGenerating,
@@ -100,6 +102,11 @@ export function ChatView({ className = '', chat, contextChips }: ChatViewProps) 
         onClearChips={clearChips}
         onAddFileChip={handleAddFileChip}
         chipAnnouncement={chipAnnouncement}
+        sessionSettings={sessionSettings.settings}
+        settingsDisabled={isGenerating || sessionSettings.isUpdating}
+        onModelChange={sessionSettings.setModel}
+        onThinkingChange={sessionSettings.setThinking}
+        onModeChange={sessionSettings.setMode}
       />
     </div>
   );

@@ -3,6 +3,7 @@
  */
 
 import { ContextChip, FileSearchResult } from './contextTypes';
+import { SessionSettings } from './sessionSettings';
 import { SessionEntry } from './sessionTypes';
 import { ChatMessage, ProcessStatus } from './types';
 
@@ -48,6 +49,16 @@ export enum WebviewMessageType {
   HISTORY_MESSAGE = 'HISTORY_MESSAGE',
   /** Extension signals history replay complete */
   HISTORY_COMPLETE = 'HISTORY_COMPLETE',
+
+  // Session Settings Messages
+  /** Extension sends settings advertised by the active ACP session */
+  SESSION_SETTINGS = 'SESSION_SETTINGS',
+  /** Webview requests a model change for the active ACP session */
+  SET_SESSION_MODEL = 'SET_SESSION_MODEL',
+  /** Webview requests a thinking-effort change for the active ACP session */
+  SET_SESSION_THINKING = 'SET_SESSION_THINKING',
+  /** Webview requests a mode change for the active ACP session */
+  SET_SESSION_MODE = 'SET_SESSION_MODE',
 
   // Version Status Messages
   /** Extension sends version compatibility status to webview */
@@ -200,6 +211,25 @@ export interface HistoryCompletePayload {
   readonly messageCount: number;
 }
 
+/** Current runtime settings for the active session, or null while unavailable. */
+export interface SessionSettingsPayload {
+  readonly settings: SessionSettings | null;
+  /** True only after a requested settings mutation has completed. */
+  readonly mutationComplete?: boolean;
+}
+
+export interface SetSessionModelPayload {
+  readonly modelId: string;
+}
+
+export interface SetSessionThinkingPayload {
+  readonly value: string;
+}
+
+export interface SetSessionModePayload {
+  readonly modeId: string;
+}
+
 // Version Status Payloads
 
 /** Payload for VERSION_STATUS message */
@@ -259,6 +289,11 @@ export interface WebviewMessagePayloads {
   [WebviewMessageType.SESSION_LOADED]: SessionLoadedPayload;
   [WebviewMessageType.HISTORY_MESSAGE]: HistoryMessagePayload;
   [WebviewMessageType.HISTORY_COMPLETE]: HistoryCompletePayload;
+  // Session Settings
+  [WebviewMessageType.SESSION_SETTINGS]: SessionSettingsPayload;
+  [WebviewMessageType.SET_SESSION_MODEL]: SetSessionModelPayload;
+  [WebviewMessageType.SET_SESSION_THINKING]: SetSessionThinkingPayload;
+  [WebviewMessageType.SET_SESSION_MODE]: SetSessionModePayload;
   // Version Status
   [WebviewMessageType.VERSION_STATUS]: VersionStatusPayload;
   // Context Chips
@@ -485,6 +520,38 @@ export function createHistoryCompleteMessage(
   };
 }
 
+/** Create a SESSION_SETTINGS message. */
+export function createSessionSettingsMessage(
+  settings: SessionSettings | null,
+  mutationComplete = false
+): WebviewMessage<WebviewMessageType.SESSION_SETTINGS> {
+  return {
+    type: WebviewMessageType.SESSION_SETTINGS,
+    payload: { settings, ...(mutationComplete && { mutationComplete }) },
+  };
+}
+
+/** Create a SET_SESSION_MODEL message. */
+export function createSetSessionModelMessage(
+  modelId: string
+): WebviewMessage<WebviewMessageType.SET_SESSION_MODEL> {
+  return { type: WebviewMessageType.SET_SESSION_MODEL, payload: { modelId } };
+}
+
+/** Create a SET_SESSION_THINKING message. */
+export function createSetSessionThinkingMessage(
+  value: string
+): WebviewMessage<WebviewMessageType.SET_SESSION_THINKING> {
+  return { type: WebviewMessageType.SET_SESSION_THINKING, payload: { value } };
+}
+
+/** Create a SET_SESSION_MODE message. */
+export function createSetSessionModeMessage(
+  modeId: string
+): WebviewMessage<WebviewMessageType.SET_SESSION_MODE> {
+  return { type: WebviewMessageType.SET_SESSION_MODE, payload: { modeId } };
+}
+
 // Version Status Factory Functions
 
 /** Create a VERSION_STATUS message */
@@ -701,6 +768,34 @@ export function isHistoryCompleteMessage(
   message: unknown
 ): message is WebviewMessage<WebviewMessageType.HISTORY_COMPLETE> {
   return isWebviewMessage(message, WebviewMessageType.HISTORY_COMPLETE);
+}
+
+/** Check if message is SESSION_SETTINGS */
+export function isSessionSettingsMessage(
+  message: unknown
+): message is WebviewMessage<WebviewMessageType.SESSION_SETTINGS> {
+  return isWebviewMessage(message, WebviewMessageType.SESSION_SETTINGS);
+}
+
+/** Check if message is SET_SESSION_MODEL */
+export function isSetSessionModelMessage(
+  message: unknown
+): message is WebviewMessage<WebviewMessageType.SET_SESSION_MODEL> {
+  return isWebviewMessage(message, WebviewMessageType.SET_SESSION_MODEL);
+}
+
+/** Check if message is SET_SESSION_THINKING */
+export function isSetSessionThinkingMessage(
+  message: unknown
+): message is WebviewMessage<WebviewMessageType.SET_SESSION_THINKING> {
+  return isWebviewMessage(message, WebviewMessageType.SET_SESSION_THINKING);
+}
+
+/** Check if message is SET_SESSION_MODE */
+export function isSetSessionModeMessage(
+  message: unknown
+): message is WebviewMessage<WebviewMessageType.SET_SESSION_MODE> {
+  return isWebviewMessage(message, WebviewMessageType.SET_SESSION_MODE);
 }
 
 // Version Status Type Guards

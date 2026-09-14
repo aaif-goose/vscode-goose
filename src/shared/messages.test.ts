@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildErrorBlockContent,
+  createSessionSettingsMessage,
+  createSetSessionModelMessage,
   createVersionStatusMessage,
   isSendMessageMessage,
+  isSessionSettingsMessage,
   isStatusUpdateMessage,
   isVersionStatusMessage,
   isWebviewMessage,
@@ -94,6 +97,31 @@ describe('createVersionStatusMessage', () => {
     expect(msg.type).toBe(WebviewMessageType.VERSION_STATUS);
     expect(msg.payload.status).toBe('blocked_missing');
     expect(msg.payload.configuredPath).toBe('/bad/path/goose');
+  });
+});
+
+describe('session settings messages', () => {
+  test('preserves the agent-advertised settings and selection values', () => {
+    const settings = {
+      sessionId: 'session-1',
+      model: {
+        configId: 'model',
+        name: 'Model',
+        currentValue: 'terra',
+        options: [{ value: 'terra', name: 'Terra' }],
+      },
+    };
+    const state = createSessionSettingsMessage(settings);
+    const selection = createSetSessionModelMessage('terra');
+
+    expect(isSessionSettingsMessage(state)).toBe(true);
+    expect(state.payload.settings).toEqual(settings);
+    expect(selection.payload.modelId).toBe('terra');
+  });
+
+  test('marks only completed mutations so live updates do not unlock controls early', () => {
+    expect(createSessionSettingsMessage(null).payload.mutationComplete).toBeUndefined();
+    expect(createSessionSettingsMessage(null, true).payload.mutationComplete).toBe(true);
   });
 });
 

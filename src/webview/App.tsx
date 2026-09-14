@@ -12,6 +12,7 @@ import { VersionBlockedView } from './components/VersionBlockedView';
 import { useChat } from './hooks/useChat';
 import { useContextChips } from './hooks/useContextChips';
 import { useSession } from './hooks/useSession';
+import { useSessionSettings } from './hooks/useSessionSettings';
 
 export function App() {
   const [status, setStatus] = useState<ProcessStatus>(ProcessStatus.STOPPED);
@@ -33,6 +34,7 @@ export function App() {
 
   // Keep useChat at App level so message handlers are always registered
   const chat = useChat();
+  const sessionSettings = useSessionSettings();
 
   // Keep useContextChips at App level so chip messages are received even before ChatView mounts
   const contextChips = useContextChips();
@@ -105,7 +107,7 @@ export function App() {
         <SessionList
           groupedSessions={groupedSessions}
           activeSessionId={activeSessionId}
-          isLoading={isLoading}
+          isLoading={isLoading || isLoadingHistory}
           onSelectSession={selectSession}
           onClose={closePanel}
           onRefresh={refreshSessions}
@@ -122,7 +124,12 @@ export function App() {
               Session history is not available. Continue from where you left off.
             </div>
           )}
-          <ChatView className="flex-1" chat={chat} contextChips={contextChips} />
+          <ChatView
+            className="flex-1"
+            chat={chat}
+            contextChips={contextChips}
+            sessionSettings={sessionSettings}
+          />
         </>
       )}
     </div>

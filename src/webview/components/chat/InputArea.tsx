@@ -1,11 +1,13 @@
 import { KeyboardEvent, useCallback, useEffect, useRef } from 'react';
 import type { ContextChip, FileSearchResult } from '../../../shared/contextTypes';
 import { isFocusChatInputMessage } from '../../../shared/messages';
+import { SessionSettings } from '../../../shared/sessionSettings';
 import { onMessage } from '../../bridge';
 import { useFilePicker } from '../../hooks/useFilePicker';
 import { FilePicker } from '../picker/FilePicker';
 import { ChipStack } from './ChipStack';
 import { SendButton } from './SendButton';
+import { SessionSettingsBar } from './SessionSettingsBar';
 import { StopButton } from './StopButton';
 
 interface InputAreaProps {
@@ -22,6 +24,11 @@ interface InputAreaProps {
   onClearChips?: () => void;
   onAddFileChip?: (result: FileSearchResult) => void;
   chipAnnouncement?: string | null;
+  sessionSettings?: SessionSettings | null;
+  settingsDisabled?: boolean;
+  onModelChange?: (modelId: string) => void;
+  onThinkingChange?: (value: string) => void;
+  onModeChange?: (modeId: string) => void;
 }
 
 const MAX_HEIGHT = 200;
@@ -42,6 +49,11 @@ export function InputArea({
   onClearChips,
   onAddFileChip,
   chipAnnouncement = null,
+  sessionSettings = null,
+  settingsDisabled = false,
+  onModelChange,
+  onThinkingChange,
+  onModeChange,
 }: InputAreaProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -196,6 +208,15 @@ export function InputArea({
           onRemove={handleRemoveChip}
           onFocusChange={handleChipFocusChange}
           announcement={chipAnnouncement}
+        />
+      )}
+      {onModelChange && onThinkingChange && onModeChange && (
+        <SessionSettingsBar
+          settings={sessionSettings}
+          disabled={settingsDisabled}
+          onModelChange={onModelChange}
+          onThinkingChange={onThinkingChange}
+          onModeChange={onModeChange}
         />
       )}
       <div className="flex items-start gap-2">
