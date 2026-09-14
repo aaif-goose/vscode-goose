@@ -14,7 +14,7 @@ import {
   JsonRpcParseError,
   JsonRpcTimeoutError,
 } from '../shared/errors';
-import { JsonRpcNotification, JsonRpcRequest, JsonRpcResponse } from '../shared/types';
+import { JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse } from '../shared/types';
 import { Logger } from './logger';
 
 const DEFAULT_TIMEOUT_MS = 30000;
@@ -29,7 +29,7 @@ export interface JsonRpcClientConfig {
 
 /** Pending request tracking */
 interface PendingRequestEntry {
-  readonly id: number;
+  readonly id: JsonRpcId;
   readonly method: string;
   readonly resolve: (value: unknown) => void;
   readonly reject: (error: JsonRpcError | JsonRpcTimeoutError) => void;
@@ -38,6 +38,9 @@ interface PendingRequestEntry {
 
 /** Notification callback type */
 export type NotificationCallback = (notification: JsonRpcNotification) => void;
+
+/** Callback for a server-to-client JSON-RPC request. Return undefined to reject the method. */
+export type RequestCallback = (request: JsonRpcRequest) => unknown | undefined;
 
 /**
  * Per-request options.
@@ -63,6 +66,8 @@ export interface JsonRpcClient {
 
   readonly onNotification: (callback: NotificationCallback) => void;
 
+  readonly onRequest: (callback: RequestCallback) => void;
+
   readonly dispose: () => void;
 }
 
@@ -72,8 +77,9 @@ export function createJsonRpcClient(config: JsonRpcClientConfig): JsonRpcClient 
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   let nextId = 1;
-  const pendingRequests = new Map<number, PendingRequestEntry>();
+  const pendingRequests = new Map<JsonRpcId, PendingRequestEntry>();
   const notificationCallbacks: NotificationCallback[] = [];
+  let requestCallback: RequestCallback | null = null;
   let buffer = '';
   let disposed = false;
 
@@ -83,17 +89,62 @@ export function createJsonRpcClient(config: JsonRpcClientConfig): JsonRpcClient 
     logger.debug('Received:', line);
 
     try {
-      const message = JSON.parse(line) as JsonRpcResponse | JsonRpcNotification;
+      const message = JSON.parse(line) as Record<string, unknown>;
 
-      if ('id' in message && message.id !== undefined) {
-        const pending = pendingRequests.get(message.id);
+      if (typeof message.method === 'string') {
+        if ('id' in message && (typeof message.id === 'number' || typeof message.id === 'string')) {
+          const request = message as unknown as JsonRpcRequest;
+          logger.debug(`Request: ${request.method}`);
+
+          try {
+            const result = requestCallback?.(request);
+            const response: JsonRpcResponse =
+              result === undefined
+                ? {
+                    jsonrpc: '2.0',
+                    id: request.id,
+                    error: { code: -32601, message: `Method not found: ${request.method}` },
+                  }
+                : { jsonrpc: '2.0', id: request.id, result };
+            const responseLine = JSON.stringify(response) + '\n';
+            logger.debug('Sending response:', responseLine.trim());
+            stdin.write(responseLine, err => {
+              if (err) {
+                logger.error(`Response write error: ${err.message}`);
+              }
+            });
+          } catch (err) {
+            const errorMsg = err instanceof Error ? err.message : String(err);
+            const response: JsonRpcResponse = {
+              jsonrpc: '2.0',
+              id: request.id,
+              error: { code: -32603, message: 'Internal error' },
+            };
+            logger.error('Request callback error:', errorMsg);
+            stdin.write(JSON.stringify(response) + '\n');
+          }
+        } else {
+          const notification = message as unknown as JsonRpcNotification;
+          logger.debug(`Notification: ${notification.method}`);
+          for (const callback of notificationCallbacks) {
+            try {
+              callback(notification);
+            } catch (err) {
+              logger.error('Notification callback error:', err);
+            }
+          }
+        }
+      } else if ('id' in message && ('result' in message || 'error' in message)) {
+        const response = message as unknown as JsonRpcResponse;
+        const pending = response.id === null ? undefined : pendingRequests.get(response.id);
         if (pending) {
           if (pending.timer !== undefined) {
             clearTimeout(pending.timer);
           }
-          pendingRequests.delete(message.id);
+          if (response.id !== null) {
+            pendingRequests.delete(response.id);
+          }
 
-          const response = message as JsonRpcResponse;
           if (response.error) {
             pending.reject(
               createJsonRpcError(response.error.code, response.error.message, response.error.data)
@@ -102,18 +153,10 @@ export function createJsonRpcClient(config: JsonRpcClientConfig): JsonRpcClient 
             pending.resolve(response.result);
           }
         } else {
-          logger.warn(`Received response for unknown request id: ${message.id}`);
+          logger.warn(`Received response for unknown request id: ${response.id}`);
         }
       } else {
-        const notification = message as JsonRpcNotification;
-        logger.debug(`Notification: ${notification.method}`);
-        for (const callback of notificationCallbacks) {
-          try {
-            callback(notification);
-          } catch (err) {
-            logger.error('Notification callback error:', err);
-          }
-        }
+        logger.warn('Received invalid JSON-RPC message');
       }
     } catch (err) {
       const parseError = err instanceof Error ? err.message : String(err);
@@ -230,6 +273,10 @@ export function createJsonRpcClient(config: JsonRpcClientConfig): JsonRpcClient 
     notificationCallbacks.push(callback);
   };
 
+  const onRequest = (callback: RequestCallback): void => {
+    requestCallback = callback;
+  };
+
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
@@ -245,6 +292,7 @@ export function createJsonRpcClient(config: JsonRpcClientConfig): JsonRpcClient 
     }
 
     notificationCallbacks.length = 0;
+    requestCallback = null;
     buffer = '';
 
     logger.debug('JSON-RPC client disposed');
@@ -254,6 +302,7 @@ export function createJsonRpcClient(config: JsonRpcClientConfig): JsonRpcClient 
     request,
     notify,
     onNotification,
+    onRequest,
     dispose,
   };
 }

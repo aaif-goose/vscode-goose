@@ -7,16 +7,18 @@ import { formatSessionTime, SessionEntry, truncatePath } from '../../../shared/s
 interface SessionCardProps {
   session: SessionEntry;
   isActive: boolean;
+  disabled: boolean;
   onClick: () => void;
 }
 
-export function SessionCard({ session, isActive, onClick }: SessionCardProps) {
+export function SessionCard({ session, isActive, disabled, onClick }: SessionCardProps) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       className={`
-        w-full text-left p-3 rounded-md transition-colors
+        w-full text-left p-3 rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-50
         ${
           isActive
             ? 'bg-[var(--vscode-list-activeSelectionBackground)] text-[var(--vscode-list-activeSelectionForeground)]'

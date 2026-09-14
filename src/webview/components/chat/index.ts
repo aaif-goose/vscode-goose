@@ -9,5 +9,6 @@ export { MessageItem } from './MessageItem';
 export { MessageList } from './MessageList';
 export { ProgressIndicator } from './ProgressIndicator';
 export { SendButton } from './SendButton';
+export { SessionSettingsBar } from './SessionSettingsBar';
 export { StopButton } from './StopButton';
 export { UserMessage } from './UserMessage';

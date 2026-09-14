@@ -7,6 +7,13 @@ import { pipe } from 'fp-ts/function';
 import * as TE from 'fp-ts/TaskEither';
 import { createJsonRpcError, GooseError } from '../shared/errors';
 import {
+  AcpSessionSettingsResponse,
+  normalizeSessionSettings,
+  replaceSessionConfigOptions,
+  SessionSettings,
+  updateSessionMode,
+} from '../shared/sessionSettings';
+import {
   AgentCapabilities,
   DEFAULT_CAPABILITIES,
   GroupedSessions,
@@ -19,12 +26,14 @@ import { JsonRpcClient } from './jsonRpcClient';
 import { Logger } from './logger';
 import { SessionStorage } from './sessionStorage';
 
-interface AcpSessionNewResponse {
+interface AcpSessionNewResponse extends AcpSessionSettingsResponse {
   readonly sessionId: string;
 }
 
-interface AcpSessionLoadResponse {
-  readonly success?: boolean;
+interface AcpSessionLoadResponse extends AcpSessionSettingsResponse {}
+
+interface AcpSetConfigOptionResponse {
+  readonly configOptions?: unknown;
 }
 
 /** ContentBlock types from ACP */
@@ -57,6 +66,8 @@ interface AcpSessionUpdateParams {
   readonly update: {
     readonly sessionUpdate: string;
     readonly content?: AcpContentBlock;
+    readonly currentModeId?: string;
+    readonly configOptions?: unknown;
   };
 }
 
@@ -72,7 +83,13 @@ export interface SessionManager {
   getSessions(): readonly SessionEntry[];
   getActiveSession(): SessionEntry | null;
   getActiveSessionId(): string | null;
+  getSessionSettings(): SessionSettings | null;
   updateSessionTitle(sessionId: string, title: string): Promise<void>;
+  setModel(modelId: string): TE.TaskEither<GooseError, void>;
+  setThinking(value: string): TE.TaskEither<GooseError, void>;
+  setMode(modeId: string): TE.TaskEither<GooseError, void>;
+  updateSettingsFromSessionUpdate(notification: JsonRpcNotification): void;
+  onSettingsChange(callback: (settings: SessionSettings | null) => void): () => void;
   hasLoadSessionCapability(): boolean;
   hasEmbeddedContextCapability(): boolean;
   onHistoryMessage(callback: (message: ChatMessage) => void): () => void;
@@ -86,6 +103,13 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
   let workingDirectory = '';
   const historyMessageCallbacks: ((message: ChatMessage) => void)[] = [];
   const historyCompleteCallbacks: ((sessionId: string, messageCount: number) => void)[] = [];
+  const settingsCallbacks: ((settings: SessionSettings | null) => void)[] = [];
+  let sessionSettings: SessionSettings | null = null;
+
+  const setSessionSettings = (settings: SessionSettings | null): void => {
+    sessionSettings = settings;
+    settingsCallbacks.forEach(callback => callback(settings));
+  };
 
   const generateId = (): string => {
     return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -124,6 +148,7 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
 
         storage.addSession(session);
         storage.setActiveSession(session.sessionId);
+        setSessionSettings(normalizeSessionSettings(session.sessionId, response));
 
         logger.info(`Created session: ${session.sessionId}`);
         return session;
@@ -144,12 +169,14 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
     if (!capabilities.loadSession) {
       logger.info('loadSession capability not available, switching without history');
       storage.setActiveSession(sessionId);
+      setSessionSettings(null);
       return TE.right(undefined);
     }
 
     const rpcClient = client;
     let messageCount = 0;
     let isLoadingSession = true;
+    setSessionSettings(null);
 
     rpcClient.onNotification((notification: JsonRpcNotification) => {
       if (!isLoadingSession) return;
@@ -231,9 +258,10 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
         cwd: session.cwd,
         mcpServers: [],
       }),
-      TE.map(() => {
+      TE.map(response => {
         isLoadingSession = false;
         storage.setActiveSession(sessionId);
+        setSessionSettings(normalizeSessionSettings(sessionId, response));
         historyCompleteCallbacks.forEach(cb => cb(sessionId, messageCount));
         logger.info(`Loaded session: ${sessionId} with ${messageCount} messages`);
       }),
@@ -264,10 +292,83 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
     return storage.getActiveSessionId();
   };
 
+  const getSessionSettings = (): SessionSettings | null => sessionSettings;
+
   const updateSessionTitle = async (sessionId: string, title: string): Promise<void> => {
     const generatedTitle = generateSessionTitle(title);
     await storage.updateSessionTitle(sessionId, generatedTitle);
     logger.debug(`Updated session title: ${sessionId} -> ${generatedTitle}`);
+  };
+
+  const setConfigOption = (
+    setting: 'model' | 'thinking',
+    value: string
+  ): TE.TaskEither<GooseError, void> => {
+    const sessionId = sessionSettings?.sessionId;
+    const option = sessionSettings?.[setting];
+    if (!client || !sessionId || !option) {
+      return TE.left(
+        createJsonRpcError(-32002, `${setting} setting is not available for this session`)
+      );
+    }
+    if (!option.options.some(choice => choice.value === value)) {
+      return TE.left(createJsonRpcError(-32602, `Unsupported ${setting} value: ${value}`));
+    }
+
+    return pipe(
+      client.request<AcpSetConfigOptionResponse>('session/set_config_option', {
+        sessionId,
+        configId: option.configId,
+        value,
+      }),
+      TE.map(response => {
+        if (sessionSettings?.sessionId === sessionId && response.configOptions !== undefined) {
+          setSessionSettings(replaceSessionConfigOptions(sessionSettings, response.configOptions));
+        }
+      })
+    );
+  };
+
+  const setModel = (modelId: string): TE.TaskEither<GooseError, void> =>
+    setConfigOption('model', modelId);
+
+  const setThinking = (value: string): TE.TaskEither<GooseError, void> =>
+    setConfigOption('thinking', value);
+
+  const setMode = (modeId: string): TE.TaskEither<GooseError, void> => {
+    const sessionId = sessionSettings?.sessionId;
+    if (
+      !client ||
+      !sessionId ||
+      !sessionSettings.mode?.availableModes.some(mode => mode.id === modeId)
+    ) {
+      return TE.left(
+        createJsonRpcError(-32002, `Mode is not available for this session: ${modeId}`)
+      );
+    }
+
+    return pipe(
+      client.request('session/set_mode', { sessionId, modeId }),
+      TE.map(() => {
+        if (sessionSettings?.sessionId === sessionId) {
+          setSessionSettings(updateSessionMode(sessionSettings, modeId));
+        }
+      })
+    );
+  };
+
+  const updateSettingsFromSessionUpdate = (notification: JsonRpcNotification): void => {
+    if (notification.method !== 'session/update') return;
+    const params = notification.params as AcpSessionUpdateParams | undefined;
+    if (!params?.sessionId || !params.update || sessionSettings?.sessionId !== params.sessionId)
+      return;
+
+    if (params.update.sessionUpdate === 'current_mode_update' && params.update.currentModeId) {
+      setSessionSettings(updateSessionMode(sessionSettings, params.update.currentModeId));
+    }
+    if (params.update.sessionUpdate === 'config_option_update') {
+      setSessionSettings(replaceSessionConfigOptions(sessionSettings, params.update.configOptions));
+    }
   };
 
   const hasLoadSessionCapability = (): boolean => {
@@ -300,10 +401,20 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
     };
   };
 
+  const onSettingsChange = (callback: (settings: SessionSettings | null) => void): (() => void) => {
+    settingsCallbacks.push(callback);
+    return () => {
+      const index = settingsCallbacks.indexOf(callback);
+      if (index > -1) settingsCallbacks.splice(index, 1);
+    };
+  };
+
   const dispose = (): void => {
     client = null;
     historyMessageCallbacks.length = 0;
     historyCompleteCallbacks.length = 0;
+    settingsCallbacks.length = 0;
+    sessionSettings = null;
     logger.debug('SessionManager disposed');
   };
 
@@ -315,7 +426,13 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
     getSessions,
     getActiveSession,
     getActiveSessionId,
+    getSessionSettings,
     updateSessionTitle,
+    setModel,
+    setThinking,
+    setMode,
+    updateSettingsFromSessionUpdate,
+    onSettingsChange,
     hasLoadSessionCapability,
     hasEmbeddedContextCapability,
     onHistoryMessage,

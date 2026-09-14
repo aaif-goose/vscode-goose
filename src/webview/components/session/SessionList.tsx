@@ -120,6 +120,7 @@ export function SessionList({
                       key={session.sessionId}
                       session={session}
                       isActive={session.sessionId === activeSessionId}
+                      disabled={isLoading}
                       onClick={() => onSelectSession(session.sessionId)}
                     />
                   ))}
