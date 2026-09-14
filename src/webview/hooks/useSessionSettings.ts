@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createSetSessionModelMessage,
   createSetSessionModeMessage,
+  createSetSessionProviderMessage,
   createSetSessionThinkingMessage,
   isSessionSettingsMessage,
 } from '../../shared/messages';
@@ -11,9 +12,28 @@ import { onMessage, postMessage } from '../bridge';
 export interface UseSessionSettingsReturn {
   settings: SessionSettings | null;
   isUpdating: boolean;
+  setProvider: (providerId: string) => void;
   setModel: (modelId: string) => void;
   setThinking: (value: string) => void;
   setMode: (modeId: string) => void;
+}
+
+export function canStartSettingsMutation(
+  settings: SessionSettings | null,
+  pendingSessionId: string | null
+): boolean {
+  return Boolean(settings && !pendingSessionId);
+}
+
+export function completesSettingsMutation(
+  pendingSessionId: string | null,
+  nextSettings: SessionSettings | null,
+  mutationComplete: boolean
+): boolean {
+  return Boolean(
+    pendingSessionId &&
+      (mutationComplete || !nextSettings || pendingSessionId !== nextSettings.sessionId)
+  );
 }
 
 export function useSessionSettings(): UseSessionSettingsReturn {
@@ -27,9 +47,11 @@ export function useSessionSettings(): UseSessionSettingsReturn {
         const nextSettings = message.payload.settings;
         setSettings(nextSettings);
         if (
-          message.payload.mutationComplete ||
-          !nextSettings ||
-          pendingSessionId.current !== nextSettings.sessionId
+          completesSettingsMutation(
+            pendingSessionId.current,
+            nextSettings,
+            message.payload.mutationComplete === true
+          )
         ) {
           pendingSessionId.current = null;
           setIsUpdating(false);
@@ -40,7 +62,7 @@ export function useSessionSettings(): UseSessionSettingsReturn {
 
   const beginMutation = useCallback(
     (message: () => void) => {
-      if (!settings || pendingSessionId.current) return;
+      if (!settings || !canStartSettingsMutation(settings, pendingSessionId.current)) return;
       pendingSessionId.current = settings.sessionId;
       setIsUpdating(true);
       message();
@@ -50,6 +72,12 @@ export function useSessionSettings(): UseSessionSettingsReturn {
 
   const setModel = useCallback(
     (modelId: string) => beginMutation(() => postMessage(createSetSessionModelMessage(modelId))),
+    [beginMutation]
+  );
+
+  const setProvider = useCallback(
+    (providerId: string) =>
+      beginMutation(() => postMessage(createSetSessionProviderMessage(providerId))),
     [beginMutation]
   );
 
@@ -63,5 +91,5 @@ export function useSessionSettings(): UseSessionSettingsReturn {
     [beginMutation]
   );
 
-  return { settings, isUpdating, setModel, setThinking, setMode };
+  return { settings, isUpdating, setProvider, setModel, setThinking, setMode };
 }

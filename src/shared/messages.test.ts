@@ -3,9 +3,11 @@ import {
   buildErrorBlockContent,
   createSessionSettingsMessage,
   createSetSessionModelMessage,
+  createSetSessionProviderMessage,
   createVersionStatusMessage,
   isSendMessageMessage,
   isSessionSettingsMessage,
+  isSetSessionProviderMessage,
   isStatusUpdateMessage,
   isVersionStatusMessage,
   isWebviewMessage,
@@ -113,10 +115,13 @@ describe('session settings messages', () => {
     };
     const state = createSessionSettingsMessage(settings);
     const selection = createSetSessionModelMessage('terra');
+    const providerSelection = createSetSessionProviderMessage('claude-acp');
 
     expect(isSessionSettingsMessage(state)).toBe(true);
     expect(state.payload.settings).toEqual(settings);
     expect(selection.payload.modelId).toBe('terra');
+    expect(providerSelection.payload.providerId).toBe('claude-acp');
+    expect(isSetSessionProviderMessage(providerSelection)).toBe(true);
   });
 
   test('marks only completed mutations so live updates do not unlock controls early', () => {

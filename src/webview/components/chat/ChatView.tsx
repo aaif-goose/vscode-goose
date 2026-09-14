@@ -104,6 +104,7 @@ export function ChatView({ className = '', chat, contextChips, sessionSettings }
         chipAnnouncement={chipAnnouncement}
         sessionSettings={sessionSettings.settings}
         settingsDisabled={isGenerating || sessionSettings.isUpdating}
+        onProviderChange={sessionSettings.setProvider}
         onModelChange={sessionSettings.setModel}
         onThinkingChange={sessionSettings.setThinking}
         onModeChange={sessionSettings.setMode}

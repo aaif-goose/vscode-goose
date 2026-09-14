@@ -85,6 +85,7 @@ export interface SessionManager {
   getActiveSessionId(): string | null;
   getSessionSettings(): SessionSettings | null;
   updateSessionTitle(sessionId: string, title: string): Promise<void>;
+  setProvider(providerId: string): TE.TaskEither<GooseError, void>;
   setModel(modelId: string): TE.TaskEither<GooseError, void>;
   setThinking(value: string): TE.TaskEither<GooseError, void>;
   setMode(modeId: string): TE.TaskEither<GooseError, void>;
@@ -105,8 +106,10 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
   const historyCompleteCallbacks: ((sessionId: string, messageCount: number) => void)[] = [];
   const settingsCallbacks: ((settings: SessionSettings | null) => void)[] = [];
   let sessionSettings: SessionSettings | null = null;
+  let settingsRevision = 0;
 
   const setSessionSettings = (settings: SessionSettings | null): void => {
+    settingsRevision++;
     sessionSettings = settings;
     settingsCallbacks.forEach(callback => callback(settings));
   };
@@ -301,7 +304,7 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
   };
 
   const setConfigOption = (
-    setting: 'model' | 'thinking',
+    setting: 'provider' | 'model' | 'thinking',
     value: string
   ): TE.TaskEither<GooseError, void> => {
     const sessionId = sessionSettings?.sessionId;
@@ -314,6 +317,7 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
     if (!option.options.some(choice => choice.value === value)) {
       return TE.left(createJsonRpcError(-32602, `Unsupported ${setting} value: ${value}`));
     }
+    const requestRevision = settingsRevision;
 
     return pipe(
       client.request<AcpSetConfigOptionResponse>('session/set_config_option', {
@@ -322,12 +326,19 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
         value,
       }),
       TE.map(response => {
-        if (sessionSettings?.sessionId === sessionId && response.configOptions !== undefined) {
+        if (
+          sessionSettings?.sessionId === sessionId &&
+          settingsRevision === requestRevision &&
+          response.configOptions !== undefined
+        ) {
           setSessionSettings(replaceSessionConfigOptions(sessionSettings, response.configOptions));
         }
       })
     );
   };
+
+  const setProvider = (providerId: string): TE.TaskEither<GooseError, void> =>
+    setConfigOption('provider', providerId);
 
   const setModel = (modelId: string): TE.TaskEither<GooseError, void> =>
     setConfigOption('model', modelId);
@@ -346,11 +357,12 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
         createJsonRpcError(-32002, `Mode is not available for this session: ${modeId}`)
       );
     }
+    const requestRevision = settingsRevision;
 
     return pipe(
       client.request('session/set_mode', { sessionId, modeId }),
       TE.map(() => {
-        if (sessionSettings?.sessionId === sessionId) {
+        if (sessionSettings?.sessionId === sessionId && settingsRevision === requestRevision) {
           setSessionSettings(updateSessionMode(sessionSettings, modeId));
         }
       })
@@ -428,6 +440,7 @@ export function createSessionManager(storage: SessionStorage, logger: Logger): S
     getActiveSessionId,
     getSessionSettings,
     updateSessionTitle,
+    setProvider,
     setModel,
     setThinking,
     setMode,

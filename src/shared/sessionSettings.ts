@@ -25,6 +25,7 @@ export interface SessionMode {
 
 export interface SessionSettings {
   readonly sessionId: string;
+  readonly provider?: SessionSettingOption;
   readonly model?: SessionSettingOption;
   readonly thinking?: SessionSettingOption;
   readonly mode?: {
@@ -73,10 +74,13 @@ function parseChoices(value: unknown): readonly SessionSettingChoice[] {
   });
 }
 
-function parseSettingOption(value: unknown, category: string): SessionSettingOption | undefined {
+function parseSettingOption(
+  value: unknown,
+  matches: (option: AcpConfigOption) => boolean
+): SessionSettingOption | undefined {
   const option = value as AcpConfigOption;
   if (
-    option.category !== category ||
+    !matches(option) ||
     option.type !== 'select' ||
     typeof option.id !== 'string' ||
     typeof option.name !== 'string' ||
@@ -124,11 +128,22 @@ function configOptions(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+function settingFor(
+  options: readonly unknown[],
+  matches: (option: AcpConfigOption) => boolean
+): SessionSettingOption | undefined {
+  return options.map(option => parseSettingOption(option, matches)).find(Boolean);
+}
+
 function settingForCategory(
   options: readonly unknown[],
   category: string
 ): SessionSettingOption | undefined {
-  return options.map(option => parseSettingOption(option, category)).find(Boolean);
+  return settingFor(options, option => option.category === category);
+}
+
+function providerSetting(options: readonly unknown[]): SessionSettingOption | undefined {
+  return settingFor(options, option => option.id === 'provider' || option.category === 'provider');
 }
 
 /** Normalize the settings payload returned from ACP session/new or session/load. */
@@ -137,11 +152,13 @@ export function normalizeSessionSettings(
   response: AcpSessionSettingsResponse
 ): SessionSettings {
   const options = configOptions(response.configOptions);
+  const provider = providerSetting(options);
   const model = settingForCategory(options, 'model');
   const thinking = settingForCategory(options, 'thought_level');
   const mode = parseMode(response.modes);
   return {
     sessionId,
+    ...(provider && { provider }),
     ...(model && { model }),
     ...(thinking && { thinking }),
     ...(mode && { mode }),
@@ -154,20 +171,17 @@ export function replaceSessionConfigOptions(
   updatedOptions: unknown
 ): SessionSettings {
   const options = configOptions(updatedOptions);
+  const provider = providerSetting(options);
   const model = settingForCategory(options, 'model');
   const thinking = settingForCategory(options, 'thought_level');
   const modeOption = settingForCategory(options, 'mode');
 
   return {
     sessionId: settings.sessionId,
+    ...(provider && { provider }),
     ...(model && { model }),
     ...(thinking && { thinking }),
-    ...(settings.mode && {
-      mode: {
-        ...settings.mode,
-        ...(modeOption && { currentModeId: modeOption.currentValue }),
-      },
-    }),
+    ...(settings.mode && modeOption && { mode: settings.mode }),
   };
 }
 

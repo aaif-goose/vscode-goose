@@ -26,6 +26,7 @@ interface InputAreaProps {
   chipAnnouncement?: string | null;
   sessionSettings?: SessionSettings | null;
   settingsDisabled?: boolean;
+  onProviderChange?: (providerId: string) => void;
   onModelChange?: (modelId: string) => void;
   onThinkingChange?: (value: string) => void;
   onModeChange?: (modeId: string) => void;
@@ -51,6 +52,7 @@ export function InputArea({
   chipAnnouncement = null,
   sessionSettings = null,
   settingsDisabled = false,
+  onProviderChange,
   onModelChange,
   onThinkingChange,
   onModeChange,
@@ -210,10 +212,11 @@ export function InputArea({
           announcement={chipAnnouncement}
         />
       )}
-      {onModelChange && onThinkingChange && onModeChange && (
+      {onProviderChange && onModelChange && onThinkingChange && onModeChange && (
         <SessionSettingsBar
           settings={sessionSettings}
           disabled={settingsDisabled}
+          onProviderChange={onProviderChange}
           onModelChange={onModelChange}
           onThinkingChange={onThinkingChange}
           onModeChange={onModeChange}

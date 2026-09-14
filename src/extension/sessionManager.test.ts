@@ -18,7 +18,12 @@ const logger: Logger = {
   setLevel: () => undefined,
 };
 
-function settings(model = 'terra', thinking = 'medium', mode = 'smart_approve') {
+function settings(
+  model = 'terra',
+  thinking = 'medium',
+  mode = 'smart_approve',
+  provider = 'chatgpt_codex'
+) {
   return {
     modes: {
       currentModeId: mode,
@@ -28,6 +33,28 @@ function settings(model = 'terra', thinking = 'medium', mode = 'smart_approve') 
       ],
     },
     configOptions: [
+      {
+        id: 'provider',
+        name: 'Provider',
+        type: 'select',
+        currentValue: provider,
+        options: [
+          { value: 'chatgpt_codex', name: 'ChatGPT Codex' },
+          { value: 'claude-acp', name: 'Claude ACP' },
+          { value: 'openrouter', name: 'OpenRouter' },
+        ],
+      },
+      {
+        id: 'mode',
+        name: 'Mode',
+        category: 'mode',
+        type: 'select',
+        currentValue: mode,
+        options: [
+          { value: 'auto', name: 'Auto' },
+          { value: 'smart_approve', name: 'Smart Approve' },
+        ],
+      },
       {
         id: 'model',
         name: 'Model',
@@ -88,6 +115,7 @@ function createClient(
 ): JsonRpcClient {
   let model = 'terra';
   let thinking = 'medium';
+  let provider = 'chatgpt_codex';
   return {
     request: <T>(method: string, params?: unknown) => {
       records.push({ method, params });
@@ -102,7 +130,15 @@ function createClient(
                   const config = params as { configId: string; value: string };
                   if (config.configId === 'model') model = config.value;
                   if (config.configId === 'thinking_effort') thinking = config.value;
-                  return { configOptions: settings(model, thinking).configOptions };
+                  if (config.configId === 'provider') {
+                    provider = config.value;
+                    model = provider === 'claude-acp' ? 'current' : 'terra';
+                    thinking = provider === 'claude-acp' ? 'default' : 'medium';
+                  }
+                  return {
+                    configOptions: settings(model, thinking, 'smart_approve', provider)
+                      .configOptions,
+                  };
                 })()
               : {};
       return TE.right(result as T);
@@ -130,6 +166,7 @@ describe('SessionManager session settings', () => {
     expect(manager.getSessionSettings()).toMatchObject({
       sessionId: 'new-session',
       model: { currentValue: 'terra' },
+      provider: { currentValue: 'chatgpt_codex' },
       thinking: { currentValue: 'medium' },
       mode: { currentModeId: 'smart_approve' },
     });
@@ -140,8 +177,8 @@ describe('SessionManager session settings', () => {
     const manager = createSessionManager(createStorage([entry('first'), entry('second')]), logger);
     manager.initialize(
       createClient(records, {
-        first: settings('terra', 'medium', 'smart_approve'),
-        second: settings('sol', 'high', 'auto'),
+        first: settings('terra', 'medium', 'smart_approve', 'chatgpt_codex'),
+        second: settings('sol', 'high', 'auto', 'claude-acp'),
       }),
       DEFAULT_CAPABILITIES,
       '/workspace'
@@ -153,6 +190,7 @@ describe('SessionManager session settings', () => {
     expect(manager.getSessionSettings()).toMatchObject({
       sessionId: 'second',
       model: { currentValue: 'sol' },
+      provider: { currentValue: 'claude-acp' },
       thinking: { currentValue: 'high' },
       mode: { currentModeId: 'auto' },
     });
@@ -161,6 +199,7 @@ describe('SessionManager session settings', () => {
     expect(manager.getSessionSettings()).toMatchObject({
       sessionId: 'first',
       model: { currentValue: 'terra' },
+      provider: { currentValue: 'chatgpt_codex' },
       thinking: { currentValue: 'medium' },
       mode: { currentModeId: 'smart_approve' },
     });
@@ -187,30 +226,41 @@ describe('SessionManager session settings', () => {
         sessionId: 'new-session',
         update: {
           sessionUpdate: 'config_option_update',
-          configOptions: settings('sol', 'high').configOptions,
+          configOptions: settings('sol', 'high', 'auto', 'claude-acp').configOptions,
         },
       },
     } as JsonRpcNotification);
 
     expect(manager.getSessionSettings()).toMatchObject({
       model: { currentValue: 'sol' },
+      provider: { currentValue: 'claude-acp' },
       thinking: { currentValue: 'high' },
       mode: { currentModeId: 'auto' },
     });
   });
 
-  test('mutates model, thinking effort, and mode on the current session without creating another', async () => {
+  test('mutates provider, model, thinking effort, and mode on the current session without creating another', async () => {
     const records: RequestRecord[] = [];
     const manager = createSessionManager(createStorage(), logger);
     manager.initialize(createClient(records, {}), DEFAULT_CAPABILITIES, '/workspace');
     await manager.createSession()();
 
+    await manager.setProvider('claude-acp')();
+    expect(manager.getSessionSettings()).toMatchObject({
+      provider: { currentValue: 'claude-acp' },
+      model: { currentValue: 'current' },
+      thinking: { currentValue: 'default' },
+    });
     await manager.setModel('sol')();
     await manager.setThinking('high')();
     await manager.setMode('auto')();
 
     expect(records.filter(request => request.method === 'session/new')).toHaveLength(1);
     expect(records.slice(1)).toEqual([
+      {
+        method: 'session/set_config_option',
+        params: { sessionId: 'new-session', configId: 'provider', value: 'claude-acp' },
+      },
       {
         method: 'session/set_config_option',
         params: { sessionId: 'new-session', configId: 'model', value: 'sol' },
@@ -222,6 +272,7 @@ describe('SessionManager session settings', () => {
       { method: 'session/set_mode', params: { sessionId: 'new-session', modeId: 'auto' } },
     ]);
     expect(manager.getSessionSettings()).toMatchObject({
+      provider: { currentValue: 'claude-acp' },
       model: { currentValue: 'sol' },
       thinking: { currentValue: 'high' },
       mode: { currentModeId: 'auto' },
@@ -242,17 +293,74 @@ describe('SessionManager session settings', () => {
     manager.initialize(client, DEFAULT_CAPABILITIES, '/workspace');
     await manager.createSession()();
 
+    const providerResult = await manager.setProvider('claude-acp')();
     const modelResult = await manager.setModel('sol')();
     const thinkingResult = await manager.setThinking('high')();
     const modeResult = await manager.setMode('auto')();
 
+    expect(E.isLeft(providerResult)).toBe(true);
     expect(E.isLeft(modelResult)).toBe(true);
     expect(E.isLeft(thinkingResult)).toBe(true);
     expect(E.isLeft(modeResult)).toBe(true);
     expect(manager.getSessionSettings()).toMatchObject({
+      provider: { currentValue: 'chatgpt_codex' },
       model: { currentValue: 'terra' },
       thinking: { currentValue: 'medium' },
       mode: { currentModeId: 'smart_approve' },
+    });
+    expect(records.filter(request => request.method === 'session/new')).toHaveLength(1);
+  });
+
+  test('does not let a stale provider response overwrite a newer live provider state', async () => {
+    const records: RequestRecord[] = [];
+    let resolveProviderResponse: (() => void) | undefined;
+    const manager = createSessionManager(createStorage(), logger);
+    const client: JsonRpcClient = {
+      request: <T>(method, params) => {
+        records.push({ method, params });
+        if (method === 'session/new')
+          return TE.right({ sessionId: 'new-session', ...settings() } as T);
+        if (method === 'session/set_config_option') {
+          return () =>
+            new Promise(resolve => {
+              resolveProviderResponse = () =>
+                resolve(
+                  E.right({
+                    configOptions: settings('current', 'high', 'auto', 'claude-acp').configOptions,
+                  } as T)
+                );
+            });
+        }
+        return TE.right({} as T);
+      },
+      notify: () => E.right(undefined),
+      onNotification: () => undefined,
+      onRequest: () => undefined,
+      dispose: () => undefined,
+    };
+    manager.initialize(client, DEFAULT_CAPABILITIES, '/workspace');
+    await manager.createSession()();
+
+    const mutation = manager.setProvider('claude-acp')();
+    await Promise.resolve();
+    manager.updateSettingsFromSessionUpdate({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'new-session',
+        update: {
+          sessionUpdate: 'config_option_update',
+          configOptions: settings('openrouter-model', 'medium', 'auto', 'openrouter').configOptions,
+        },
+      },
+    } as JsonRpcNotification);
+    resolveProviderResponse?.();
+    await mutation;
+
+    expect(manager.getSessionSettings()).toMatchObject({
+      provider: { currentValue: 'openrouter' },
+      model: { currentValue: 'openrouter-model' },
+      thinking: { currentValue: 'medium' },
     });
     expect(records.filter(request => request.method === 'session/new')).toHaveLength(1);
   });

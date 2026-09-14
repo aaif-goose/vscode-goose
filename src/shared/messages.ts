@@ -53,6 +53,8 @@ export enum WebviewMessageType {
   // Session Settings Messages
   /** Extension sends settings advertised by the active ACP session */
   SESSION_SETTINGS = 'SESSION_SETTINGS',
+  /** Webview requests a provider change for the active ACP session */
+  SET_SESSION_PROVIDER = 'SET_SESSION_PROVIDER',
   /** Webview requests a model change for the active ACP session */
   SET_SESSION_MODEL = 'SET_SESSION_MODEL',
   /** Webview requests a thinking-effort change for the active ACP session */
@@ -222,6 +224,10 @@ export interface SetSessionModelPayload {
   readonly modelId: string;
 }
 
+export interface SetSessionProviderPayload {
+  readonly providerId: string;
+}
+
 export interface SetSessionThinkingPayload {
   readonly value: string;
 }
@@ -291,6 +297,7 @@ export interface WebviewMessagePayloads {
   [WebviewMessageType.HISTORY_COMPLETE]: HistoryCompletePayload;
   // Session Settings
   [WebviewMessageType.SESSION_SETTINGS]: SessionSettingsPayload;
+  [WebviewMessageType.SET_SESSION_PROVIDER]: SetSessionProviderPayload;
   [WebviewMessageType.SET_SESSION_MODEL]: SetSessionModelPayload;
   [WebviewMessageType.SET_SESSION_THINKING]: SetSessionThinkingPayload;
   [WebviewMessageType.SET_SESSION_MODE]: SetSessionModePayload;
@@ -529,6 +536,13 @@ export function createSessionSettingsMessage(
     type: WebviewMessageType.SESSION_SETTINGS,
     payload: { settings, ...(mutationComplete && { mutationComplete }) },
   };
+}
+
+/** Create a SET_SESSION_PROVIDER message. */
+export function createSetSessionProviderMessage(
+  providerId: string
+): WebviewMessage<WebviewMessageType.SET_SESSION_PROVIDER> {
+  return { type: WebviewMessageType.SET_SESSION_PROVIDER, payload: { providerId } };
 }
 
 /** Create a SET_SESSION_MODEL message. */
@@ -775,6 +789,13 @@ export function isSessionSettingsMessage(
   message: unknown
 ): message is WebviewMessage<WebviewMessageType.SESSION_SETTINGS> {
   return isWebviewMessage(message, WebviewMessageType.SESSION_SETTINGS);
+}
+
+/** Check if message is SET_SESSION_PROVIDER */
+export function isSetSessionProviderMessage(
+  message: unknown
+): message is WebviewMessage<WebviewMessageType.SET_SESSION_PROVIDER> {
+  return isWebviewMessage(message, WebviewMessageType.SET_SESSION_PROVIDER);
 }
 
 /** Check if message is SET_SESSION_MODEL */

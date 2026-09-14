@@ -35,6 +35,7 @@ import {
   isSendMessageMessage,
   isSetSessionModelMessage,
   isSetSessionModeMessage,
+  isSetSessionProviderMessage,
   isSetSessionThinkingMessage,
   isStopGenerationMessage,
 } from '../shared/messages';
@@ -442,7 +443,8 @@ function setupAcpWebviewHandlers(
 
     const runSettingsMutation = (
       operation: () => Promise<E.Either<GooseError, void>>,
-      description: string
+      description: string,
+      failureTitle?: string
     ): void => {
       if (responseIdRef.current) {
         refreshSettings(true);
@@ -453,14 +455,39 @@ function setupAcpWebviewHandlers(
       settingsMutationInFlight = true;
       void operation()
         .then(result => {
-          if (E.isLeft(result)) log.warn(`Failed to update session ${description}:`, result.left);
+          if (E.isLeft(result)) {
+            log.warn(`Failed to update session ${description}:`, result.left);
+            if (failureTitle) {
+              provider.postMessage(
+                createErrorMessage(failureTitle, formatErrorDetail(result.left))
+              );
+            }
+          }
         })
-        .catch(error => log.error(`Session ${description} update threw:`, error))
+        .catch(error => {
+          log.error(`Session ${description} update threw:`, error);
+          if (failureTitle) {
+            provider.postMessage(
+              createErrorMessage(
+                failureTitle,
+                error instanceof Error ? error.message : 'Unexpected provider-switch error.'
+              )
+            );
+          }
+        })
         .finally(() => {
           settingsMutationInFlight = false;
           refreshSettings(true);
         });
     };
+
+    if (isSetSessionProviderMessage(message)) {
+      runSettingsMutation(
+        () => manager.setProvider(message.payload.providerId)(),
+        'provider',
+        'Provider Change Failed'
+      );
+    }
 
     if (isSetSessionModelMessage(message)) {
       runSettingsMutation(() => manager.setModel(message.payload.modelId)(), 'model');
