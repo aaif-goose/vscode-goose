@@ -1,8 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildErrorBlockContent,
+  createSessionSettingsMessage,
+  createSetSessionModelMessage,
+  createSetSessionProviderMessage,
   createVersionStatusMessage,
   isSendMessageMessage,
+  isSessionSettingsMessage,
+  isSetSessionProviderMessage,
   isStatusUpdateMessage,
   isVersionStatusMessage,
   isWebviewMessage,
@@ -94,6 +99,34 @@ describe('createVersionStatusMessage', () => {
     expect(msg.type).toBe(WebviewMessageType.VERSION_STATUS);
     expect(msg.payload.status).toBe('blocked_missing');
     expect(msg.payload.configuredPath).toBe('/bad/path/goose');
+  });
+});
+
+describe('session settings messages', () => {
+  test('preserves the agent-advertised settings and selection values', () => {
+    const settings = {
+      sessionId: 'session-1',
+      model: {
+        configId: 'model',
+        name: 'Model',
+        currentValue: 'terra',
+        options: [{ value: 'terra', name: 'Terra' }],
+      },
+    };
+    const state = createSessionSettingsMessage(settings);
+    const selection = createSetSessionModelMessage('terra');
+    const providerSelection = createSetSessionProviderMessage('claude-acp');
+
+    expect(isSessionSettingsMessage(state)).toBe(true);
+    expect(state.payload.settings).toEqual(settings);
+    expect(selection.payload.modelId).toBe('terra');
+    expect(providerSelection.payload.providerId).toBe('claude-acp');
+    expect(isSetSessionProviderMessage(providerSelection)).toBe(true);
+  });
+
+  test('marks only completed mutations so live updates do not unlock controls early', () => {
+    expect(createSessionSettingsMessage(null).payload.mutationComplete).toBeUndefined();
+    expect(createSessionSettingsMessage(null, true).payload.mutationComplete).toBe(true);
   });
 });
 

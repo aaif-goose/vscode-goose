@@ -10,15 +10,17 @@ import { Logger } from './logger';
  * Uses mock streams to simulate subprocess communication.
  */
 
-// Create a no-op logger for testing
-function createMockLogger(): Logger {
+// Create a logger that allows assertions on warnings without emitting test output.
+function createMockLogger(warnings: string[] = []): Logger {
   const noop = () => undefined;
   return {
     debug: noop,
     info: noop,
-    warn: noop,
+    warn: (message: string) => warnings.push(message),
     error: noop,
-  };
+    child: () => createMockLogger(warnings),
+    setLevel: noop,
+  } as Logger;
 }
 
 describe('createJsonRpcClient', () => {
@@ -392,6 +394,63 @@ describe('createJsonRpcClient', () => {
     });
   });
 
+  describe('onRequest()', () => {
+    test('dispatches server requests with UUID IDs and responds with the same ID', async () => {
+      const receivedRequests: unknown[] = [];
+      client.onRequest(request => {
+        receivedRequests.push(request);
+        return { outcome: { outcome: 'cancelled' } };
+      });
+
+      const id = '7c0659d5-d3d1-4d39-af7f-af179ea10729';
+      mockStreams.pushResponse(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          method: 'session/request_permission',
+          params: { sessionId: 'session-1', options: [] },
+        })
+      );
+
+      await new Promise(resolve => setTimeout(resolve, 10));
+
+      expect(receivedRequests).toEqual([
+        {
+          jsonrpc: '2.0',
+          id,
+          method: 'session/request_permission',
+          params: { sessionId: 'session-1', options: [] },
+        },
+      ]);
+      expect(JSON.parse(mockStreams.written[0].trim())).toEqual({
+        jsonrpc: '2.0',
+        id,
+        result: { outcome: { outcome: 'cancelled' } },
+      });
+    });
+
+    test('does not treat an inbound request as a response for a pending numeric request', async () => {
+      const requestPromise = client.request<string>('client.request')();
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      client.onRequest(() => ({ accepted: true }));
+      mockStreams.pushResponse(
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'server.request', params: {} })
+      );
+      await new Promise(resolve => setTimeout(resolve, 10));
+
+      expect(JSON.parse(mockStreams.written[1].trim())).toEqual({
+        jsonrpc: '2.0',
+        id: 1,
+        result: { accepted: true },
+      });
+
+      mockStreams.pushResponse(JSON.stringify({ jsonrpc: '2.0', id: 1, result: 'complete' }));
+      const result = await requestPromise;
+      expect(E.isRight(result) && result.right).toBe('complete');
+    });
+  });
+
   describe('dispose()', () => {
     test('rejects pending requests with JsonRpcError', async () => {
       // Start a request that won't be answered
@@ -564,11 +623,19 @@ describe('createJsonRpcClient', () => {
       expect((receivedNotifications[0] as { method: string }).method).toBe('valid');
     });
 
-    test('logs warning for response with unknown ID', async () => {
+    test('logs warning for true response with unknown ID', async () => {
       // This test verifies the client handles unknown IDs gracefully
       // by not throwing and continuing operation
 
       const receivedNotifications: unknown[] = [];
+      const warnings: string[] = [];
+      logger = createMockLogger(warnings);
+      client = createJsonRpcClient({
+        stdin: mockStreams.stdin,
+        stdout: mockStreams.stdout,
+        logger,
+        timeoutMs: 1000,
+      });
       client.onNotification(notification => {
         receivedNotifications.push(notification);
       });
@@ -584,6 +651,7 @@ describe('createJsonRpcClient', () => {
       // Should still process subsequent messages
       expect(receivedNotifications.length).toBe(1);
       expect((receivedNotifications[0] as { method: string }).method).toBe('after.orphan');
+      expect(warnings).toEqual(['Received response for unknown request id: 999']);
     });
   });
 });

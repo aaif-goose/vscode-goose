@@ -52,10 +52,13 @@ export function logLevelToString(level: LogLevel): string {
 // JSON-RPC Types
 // ============================================================================
 
+/** JSON-RPC request identifier */
+export type JsonRpcId = number | string;
+
 /** JSON-RPC 2.0 request */
 export interface JsonRpcRequest {
   readonly jsonrpc: '2.0';
-  readonly id: number;
+  readonly id: JsonRpcId;
   readonly method: string;
   readonly params?: unknown;
 }
@@ -63,7 +66,7 @@ export interface JsonRpcRequest {
 /** JSON-RPC 2.0 response */
 export interface JsonRpcResponse {
   readonly jsonrpc: '2.0';
-  readonly id: number;
+  readonly id: JsonRpcId | null;
   readonly result?: unknown;
   readonly error?: JsonRpcResponseError;
 }
@@ -84,7 +87,7 @@ export interface JsonRpcNotification {
 
 /** Pending request tracking for matching responses to requests */
 export interface PendingRequest<T = unknown> {
-  readonly id: number;
+  readonly id: JsonRpcId;
   readonly method: string;
   readonly resolve: (value: T) => void;
   readonly reject: (error: Error) => void;
