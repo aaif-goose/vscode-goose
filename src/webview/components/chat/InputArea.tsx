@@ -101,6 +101,9 @@ export function InputArea({
   }, [value, disabled, isGenerating, chips, onChange, onSend, onClearChips]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Ignore key events during IME composition (e.g. Japanese Enter-to-confirm),
+    // so confirming a conversion does not send the message or leave residue.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     // Pass keyboard events to file picker first
     if (filePicker.handleKeyDown(e)) {
       return;
