@@ -6,6 +6,7 @@
 import * as E from 'fp-ts/Either';
 import * as TE from 'fp-ts/TaskEither';
 import { Readable, Writable } from 'stream';
+import { StringDecoder } from 'string_decoder';
 import {
   createJsonRpcError,
   createJsonRpcParseError,
@@ -74,6 +75,7 @@ export function createJsonRpcClient(config: JsonRpcClientConfig): JsonRpcClient 
   let nextId = 1;
   const pendingRequests = new Map<number, PendingRequestEntry>();
   const notificationCallbacks: NotificationCallback[] = [];
+  const decoder = new StringDecoder('utf8');
   let buffer = '';
   let disposed = false;
 
@@ -124,7 +126,7 @@ export function createJsonRpcClient(config: JsonRpcClientConfig): JsonRpcClient 
   const onData = (chunk: Buffer): void => {
     if (disposed) return;
 
-    buffer += chunk.toString('utf8');
+    buffer += decoder.write(chunk);
     const lines = buffer.split('\n');
     buffer = lines.pop() ?? '';
 
