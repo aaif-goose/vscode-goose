@@ -481,6 +481,17 @@ describe('createJsonRpcClient', () => {
   });
 
   describe('line buffering', () => {
+    test('preserves UTF-8 characters split across stdout chunks', async () => {
+      const result = '你好 🪿';
+      const pending = client.request<string>('echo')();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const line = Buffer.from(`${JSON.stringify({ jsonrpc: '2.0', id: 1, result })}\n`);
+      for (const byte of line) {
+        mockStreams.stdout.emit('data', Buffer.from([byte]));
+      }
+      expect(await pending).toEqual(E.right(result));
+    });
+
     test('handles partial lines', async () => {
       const receivedNotifications: unknown[] = [];
 
