@@ -12,6 +12,7 @@ import { ProcessStatus } from '../shared/types';
 import { discoverBinary } from './binaryDiscovery';
 import { getBinaryDiscoveryConfig } from './config';
 import { Logger } from './logger';
+import { selectedLines } from './selectedLines';
 import { SubprocessManager } from './subprocessManager';
 import { WebviewProvider } from './webviewProvider';
 
@@ -138,12 +139,7 @@ export function registerContextCommands(
           filePath: document.uri.fsPath,
           fileName: path.basename(document.uri.fsPath),
           languageId: document.languageId,
-          range: selection.isEmpty
-            ? undefined
-            : {
-                startLine: selection.start.line + 1,
-                endLine: selection.end.line + 1,
-              },
+          range: selectedLines(selection),
         };
 
         webviewProvider.postMessage(createAddContextChipMessage(chip));
