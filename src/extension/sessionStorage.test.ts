@@ -5,6 +5,7 @@ import { createSessionStorage, SessionStorage } from './sessionStorage';
 
 describe('SessionStorage', () => {
   let memento: MockMemento;
+  let workspace: MockMemento;
   let storage: SessionStorage;
 
   const createSession = (id: string, title = 'Test Session'): SessionEntry => ({
@@ -16,7 +17,30 @@ describe('SessionStorage', () => {
 
   beforeEach(() => {
     memento = createMockMemento();
-    storage = createSessionStorage(memento);
+    workspace = createMockMemento();
+    storage = createSessionStorage(memento, workspace);
+  });
+
+  test('shares history but restores the active chat per workspace', async () => {
+    const otherWorkspace = createMockMemento();
+    const other = createSessionStorage(memento, otherWorkspace);
+    await storage.addSession(createSession('first'));
+    await storage.setActiveSession('first');
+    expect(other.getActiveSessionId()).toBeNull();
+    expect(other.getSession('first')?.sessionId).toBe('first');
+    await other.addSession(createSession('second'));
+    await other.setActiveSession('second');
+    expect(storage.getActiveSessionId()).toBe('first');
+    expect(createSessionStorage(memento, workspace).getActiveSessionId()).toBe('first');
+    expect(createSessionStorage(memento, otherWorkspace).getActiveSessionId()).toBe('second');
+    await storage.removeSession('first');
+    expect(storage.getActiveSessionId()).toBeNull();
+    expect(other.getActiveSessionId()).toBe('second');
+  });
+
+  test('does not adopt a legacy global selection in a new workspace', async () => {
+    await memento.update('goose.activeSession', 'old');
+    expect(storage.getActiveSessionId()).toBeNull();
   });
 
   describe('getSessions', () => {
@@ -262,7 +286,7 @@ describe('SessionStorage', () => {
         sessions: [createSession('session-1')],
       });
 
-      storage = createSessionStorage(memento);
+      storage = createSessionStorage(memento, workspace);
       const sessions = storage.getSessions();
       expect(sessions).toEqual([]);
     });
@@ -272,7 +296,7 @@ describe('SessionStorage', () => {
         sessions: [createSession('session-1')],
       });
 
-      storage = createSessionStorage(memento);
+      storage = createSessionStorage(memento, workspace);
       const sessions = storage.getSessions();
       expect(sessions).toEqual([]);
     });
@@ -285,7 +309,7 @@ describe('SessionStorage', () => {
         sessions: [session],
       });
 
-      storage = createSessionStorage(memento);
+      storage = createSessionStorage(memento, workspace);
       const sessions = storage.getSessions();
       expect(sessions).toHaveLength(1);
       expect(sessions[0].sessionId).toBe('session-1');
