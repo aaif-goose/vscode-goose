@@ -1,5 +1,5 @@
 /**
- * Session storage for persisting session metadata in VS Code globalState.
+ * Keep shared chat history in globalState and the active chat in workspaceState.
  * Stores minimal data: session ID, title, cwd, and createdAt.
  */
 
@@ -21,7 +21,10 @@ export interface SessionStorage {
   clearAll(): Promise<void>;
 }
 
-export function createSessionStorage(globalState: vscode.Memento): SessionStorage {
+export function createSessionStorage(
+  globalState: vscode.Memento,
+  workspaceState: vscode.Memento
+): SessionStorage {
   const loadSessions = (): SessionEntry[] => {
     const data = globalState.get<SessionStorageData>(STORAGE_KEY_SESSIONS);
     if (!data || data.schemaVersion !== CURRENT_SCHEMA_VERSION) {
@@ -33,7 +36,7 @@ export function createSessionStorage(globalState: vscode.Memento): SessionStorag
   const saveSessions = async (sessions: SessionEntry[]): Promise<void> => {
     const data: SessionStorageData = {
       schemaVersion: CURRENT_SCHEMA_VERSION,
-      activeSessionId: getActiveSessionId(),
+      activeSessionId: null, // Kept for the v1 history schema.
       sessions,
     };
     await globalState.update(STORAGE_KEY_SESSIONS, data);
@@ -49,7 +52,7 @@ export function createSessionStorage(globalState: vscode.Memento): SessionStorag
   };
 
   const getActiveSessionId = (): string | null => {
-    return globalState.get<string | null>(STORAGE_KEY_ACTIVE, null);
+    return workspaceState.get<string | null>(STORAGE_KEY_ACTIVE, null);
   };
 
   const addSession = async (session: SessionEntry): Promise<void> => {
@@ -73,7 +76,7 @@ export function createSessionStorage(globalState: vscode.Memento): SessionStorag
   };
 
   const setActiveSession = async (sessionId: string): Promise<void> => {
-    await globalState.update(STORAGE_KEY_ACTIVE, sessionId);
+    await workspaceState.update(STORAGE_KEY_ACTIVE, sessionId);
   };
 
   const removeSession = async (sessionId: string): Promise<void> => {
@@ -81,13 +84,13 @@ export function createSessionStorage(globalState: vscode.Memento): SessionStorag
     await saveSessions(sessions);
     const activeId = getActiveSessionId();
     if (activeId === sessionId) {
-      await globalState.update(STORAGE_KEY_ACTIVE, null);
+      await workspaceState.update(STORAGE_KEY_ACTIVE, null);
     }
   };
 
   const clearAll = async (): Promise<void> => {
     await globalState.update(STORAGE_KEY_SESSIONS, undefined);
-    await globalState.update(STORAGE_KEY_ACTIVE, undefined);
+    await workspaceState.update(STORAGE_KEY_ACTIVE, undefined);
   };
 
   return {

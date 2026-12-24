@@ -735,7 +735,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   logger.info('Goose extension activating...');
 
-  sessionStorage = createSessionStorage(context.globalState);
+  sessionStorage = createSessionStorage(context.globalState, context.workspaceState);
   sessionManager = createSessionManager(sessionStorage, logger.child('Session'));
 
   webviewProvider = createWebviewProvider({
